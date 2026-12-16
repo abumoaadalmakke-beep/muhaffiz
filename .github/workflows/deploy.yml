@@ -32,6 +32,8 @@ jobs:
       - name: البناء، مع تنزيل نموذجَي المحرك والتحقق من بصمتهما
         run: node tools/build.mjs --models
       - uses: actions/configure-pages@v6
+        with:
+          enablement: true
       - uses: actions/upload-pages-artifact@v5
         with:
           path: dist
