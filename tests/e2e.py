@@ -1,0 +1,46 @@
+# اختبار آلي للواجهة في Chrome بلا واجهة: جلسة محاكاة بأخطاء من كل نوع، ثم السجل والمراجعة.
+import json, sys, time
+from playwright.sync_api import sync_playwright
+import os
+OUT=os.path.join(os.path.dirname(os.path.abspath(__file__)),'shots','')
+os.makedirs(OUT,exist_ok=True)
+errs=[]
+with sync_playwright() as p:
+    b=p.chromium.launch(executable_path='/usr/bin/google-chrome', args=['--no-sandbox'])
+    ctx=b.new_context(viewport={'width':412,'height':915}, device_scale_factor=2, locale='ar-SA', service_workers='block')
+    ctx.route('**/engine.js', lambda r: r.abort())   # بلا محرك: تبقى المحاكاة هي المصدر
+    pg=ctx.new_page()
+    pg.on('console', lambda m: errs.append(m.text) if m.type=='error' and 'fonts.g' not in m.text and 'ERR_' not in m.text else None)
+    pg.on('pageerror', lambda e: errs.append('PAGEERROR '+str(e)))
+    pg.goto('http://127.0.0.1:8765/index.html')
+    pg.evaluate("localStorage.setItem('muhaffiz.v1', JSON.stringify({items:{}, settings:{simSpeed:250,promptSec:2}}))")
+    pg.reload(); pg.wait_for_selector('#start:not([disabled])')
+    pg.wait_for_timeout(600); pg.screenshot(path=OUT+'1-setup.png')
+    pg.click('text=الملك'); info=pg.inner_text('#scopeInfo'); print('scope:',info)
+    pg.click('#start'); pg.wait_for_timeout(1500)
+    def act(a): pg.click(f'[data-act="{a}"]')
+    def sheet(): pg.wait_for_selector('#sheet:not([hidden])', timeout=8000); return pg.inner_text('#sheetTitle')
+    act('sub'); t=sheet(); print('sheet1:',t); pg.wait_for_timeout(300); pg.screenshot(path=OUT+'2-sheet-wrong.png')
+    pg.click('#sheet >> text=أعد من هنا'); pg.wait_for_timeout(900)
+    act('omit'); t=sheet(); print('sheet2:',t); pg.screenshot(path=OUT+'3-sheet-omit.png'); pg.click('#sheet >> text=أعد من هنا'); pg.wait_for_timeout(900)
+    act('add'); t=sheet(); print('sheet3:',t); pg.screenshot(path=OUT+'4-sheet-add.png'); pg.click('#sheet >> text=أعد من هنا'); pg.wait_for_timeout(900)
+    act('repeat'); pg.wait_for_timeout(2500); print('after repeat, sheet hidden:', pg.is_hidden('#sheet'), '|', pg.inner_text('#sRev') if pg.is_visible('#sRev') else 'no-repeat-pill')
+    act('silence'); pg.wait_for_selector('#sPr:not([hidden])', timeout=9000); print('prompt:', pg.inner_text('#sPr'))
+    pg.wait_for_timeout(700); pg.screenshot(path=OUT+'5-running.png')
+    act('sub'); t=sheet(); pg.click('#sheet >> text=ليس خطأً'); pg.wait_for_timeout(500); print('dismissed; errors pill:', pg.inner_text('#sErr'))
+    pg.click('#bEnd'); pg.wait_for_selector('#summary:not([hidden])'); pg.wait_for_timeout(400)
+    print('summary:', pg.inner_text('#summary')[:160].replace('\n',' | '))
+    pg.screenshot(path=OUT+'6-summary.png', full_page=False)
+    pg.goto('http://127.0.0.1:8765/index.html#mistakes'); pg.wait_for_selector('.item'); pg.wait_for_timeout(500)
+    print('msum:', pg.inner_text('#msum'), '| items:', pg.locator('#mlist .item').count(), '| nav:', pg.inner_text('#navCount'))
+    pg.screenshot(path=OUT+'7-mistakes.png')
+    pg.click('#bReview'); pg.wait_for_selector('#cue:not([hidden])'); pg.wait_for_timeout(500); pg.screenshot(path=OUT+'8-review.png')
+    print('review title:', pg.inner_text('#sTitle'), '| cue:', pg.inner_text('#cue')[:120].replace('\n',' | '))
+    pg.wait_for_function("document.getElementById('sTitle').textContent.indexOf('نتيجة')>=0", timeout=120000)
+    print('review result:', pg.inner_text('#summary')[:200].replace('\n',' | ')); pg.screenshot(path=OUT+'9-review-result.png')
+    st=json.loads(pg.evaluate("localStorage.getItem('muhaffiz.v1')")); print('stored items:', {k:(len(v['ev']),v['clean']) for k,v in st['items'].items()})
+    # الوضع الداكن واللوحة المرئية
+    c2=b.new_context(viewport={'width':412,'height':915}, device_scale_factor=2, color_scheme='dark', service_workers='block'); c2.route('**/engine.js', lambda r: r.abort()); pg2=c2.new_page()
+    pg2.goto('http://127.0.0.1:8765/index.html'); pg2.wait_for_selector('#start:not([disabled])'); pg2.click('#vw-vis + label'); pg2.click('#start'); pg2.wait_for_timeout(2500); pg2.screenshot(path=OUT+'10-dark-visible.png')
+    b.close()
+print('console errors:', errs if errs else 'none')

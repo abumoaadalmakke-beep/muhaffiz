@@ -1,0 +1,64 @@
+name: بناء المحفّظ ونشره
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: اختبار وبناء
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: اختبار سلامة نص المصحف (6236 آية، 114 سورة، ومقابلة بمصدر ثانٍ)
+        run: python3 tools/build_data.py
+      - name: اختبار خوارزمية المطابقة بأخطاء مصطنعة
+        run: node tests/test_matcher.cjs
+      - name: البناء، مع تنزيل نموذجَي المحرك والتحقق من بصمتهما
+        run: node tools/build.mjs --models
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: dist
+
+  deploy:
+    name: نشر الموقع
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5
+
+  engine-check:
+    name: فحص المحرك على تلاوة حقيقية (لا يوقف النشر)
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm install --no-save onnxruntime-node@1.30.0
+      - name: تنزيل مقطع الاختبار (يس 1–5) من مستودع المحرك
+        run: curl -fsSL -o /tmp/yasin.wav https://raw.githubusercontent.com/yazinsai/tilawa/da592978384ef060fb5a752b2d4c94739b1c00fa/web/frontend/e2e/fixtures/multi_036_001_005.wav
+      - run: node tests/engine_node_check.mjs /tmp/yasin.wav
