@@ -8,8 +8,9 @@ MOCK="""
 export function prepare(){ return { release(){} }; }
 export function load(){ return Promise.resolve({}); }
 export function info(){ return { id:'mock', tier:'lite', sdk:'mock' }; }
-export async function start(o){ window.__eng=o; window.__starts=(window.__starts||0)+1;
-  return { stop(){ window.__stops=(window.__stops||0)+1; return Promise.resolve(); } }; }
+export async function start(o){ window.__eng=o; window.__starts=(window.__starts||0)+1; window.__mutes=window.__mutes||[];
+  return { canMute:true, mute(on){ window.__mutes.push(on); return Promise.resolve(true); },
+           stop(){ window.__stops=(window.__stops||0)+1; return Promise.resolve(); } }; }
 """
 fails=[]; errs=[]
 def check(name, cond, info=''):
@@ -17,11 +18,19 @@ def check(name, cond, info=''):
     if not cond: fails.append(name)
 try:
   with sync_playwright() as p:
-    b=p.chromium.launch(executable_path='/usr/bin/google-chrome', args=['--no-sandbox'])
+    b=p.chromium.launch(executable_path='/usr/bin/google-chrome', args=['--no-sandbox','--autoplay-policy=no-user-gesture-required'])
     ctx=b.new_context(viewport={'width':412,'height':915}, service_workers='block')
     pg=ctx.new_page()
     pg.on('pageerror', lambda e: errs.append(str(e)))
     pg.route('**/engine.js', lambda r: r.fulfill(body=MOCK, content_type='text/javascript'))
+    # توقيت بديل: الآية الثانية من الفاتحة (ترتيبها 1) أربع كلمات؛ وتسجيل بديل صامت
+    ayat=[[] for _ in range(6236)]; ayat[1]=[0,1,0,300, 1,2,300,600, 2,3,600,900, 3,4,900,1200]
+    pg.route('**/timings/*.json', lambda r: r.fulfill(body=json.dumps({'v':1,'ayat':ayat}), content_type='application/json'))
+    import struct
+    wav=b'RIFF'+struct.pack('<I',36+16000*2)+b'WAVEfmt '+struct.pack('<IHHIIHH',16,1,1,8000,16000,2,16)+b'data'+struct.pack('<I',16000*2)+b'\x00'*32000
+    audio=[]
+    def serve_audio(r): audio.append(r.request.url); r.fulfill(body=wav, content_type='audio/wav')
+    ctx.route('**/everyayah.com/**', serve_audio)
     pg.goto('http://localhost:8766/index.html'); pg.wait_for_selector('#start:not([disabled])')
     pg.wait_for_function("!document.getElementById('in-mic').disabled", timeout=8000)
     check('الميكروفون يصير الخيار الافتراضي عند توفر المحرك', pg.is_checked('#in-mic'))
@@ -40,6 +49,10 @@ try:
     check('الخطأ المؤكد يفتح ورقة التصحيح', pg.is_visible('#sheet') and 'أخطأت في كلمة' in pg.inner_text('#sheetTitle'))
     check('المسموع يُكتب بحروف وحركات', 'لِ' in pg.inner_text('#sheet'), pg.inner_text('#sheet')[:80])
     check('المحرك يبقى مستمعًا أثناء الورقة', pg.evaluate("window.__stops||0")==0)
+    pg.wait_for_function("window.__mutes.length>=2", timeout=15000)
+    check('يُكتم الميكروفون أثناء صوت القارئ ثم يُفتح', pg.evaluate("window.__mutes")==[True,False], pg.evaluate("window.__mutes"))
+    check('يُطلب تسجيل الآية الصحيحة من القارئ المختار', audio[:1]==['https://everyayah.com/data/Husary_64kbps/001002.mp3'], audio)
+    check('في الورقة زر «أسمعني ثانية»', pg.locator('#sheet >> text=أسمعني ثانية').count()==1)
     pos(1,2,1,1,2,2); pos(1,2,2,1,2,3); pg.wait_for_timeout(100)
     check('إعادة الكلمة صحيحة تغلق الورقة', pg.is_hidden('#sheet'))
     check('الكلمة المصحَّحة تُعلَّم', pg.locator('#mushaf .w.fx').count()==1)
@@ -48,6 +61,7 @@ try:
     pos(1,2,3,1,2,4); pos(1,2,4,1,3,1); pos(1,3,2,1,4,1)
     chk('c3','confirmed','omitted_word',1,3,1)
     check('الإسقاط يفتح ورقة', pg.is_visible('#sheet') and 'أسقطت' in pg.inner_text('#sheetTitle'))
+    pg.wait_for_function("window.__mutes.length>=4 && window.__mutes[window.__mutes.length-1]===false", timeout=15000)
     pg.click('#sheet >> text=ليس خطأً'); check('«ليس خطأً» يحذف التنبيه', pg.is_hidden('#sheet') and pg.inner_text('#sErr')=='خطأ واحد')
     chk('c4','confirmed','short_vowel',1,3,2,'رaحIمu')
     check('ملاحظة النطق لا توقف', pg.is_hidden('#sheet') and pg.is_visible('#sNote'))

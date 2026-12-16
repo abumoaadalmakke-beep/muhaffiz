@@ -53,6 +53,12 @@ export async function start(o) {
   let stopped = null;
   return {
     sampleRate: mic.sampleRate,
+    /** يكتم دخل الميكروفون (يصل المحركَ صمتٌ) دون إنهاء الجلسة؛ يُستعمل أثناء إسماع صوت القارئ. */
+    canMute: !!o.prepared,
+    mute(on) {
+      if (!o.prepared) return Promise.resolve(false);
+      return o.prepared.stream.then((st) => { st.getAudioTracks().forEach((t) => { t.enabled = !on; }); return true; }, () => false);
+    },
     /** يوقف الميكروفون وينهي الجلسة؛ تصل قبل تمامه أحكام الأخطاء المعلّقة. */
     stop() {
       if (!stopped) stopped = mic.stop().catch(() => {}).then(() => { try { session.dispose(); } catch (_) {} });

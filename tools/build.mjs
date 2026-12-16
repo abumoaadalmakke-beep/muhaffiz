@@ -1,6 +1,7 @@
 // يبني الموقع في dist/: الواجهة، وحزمة المحرك، وملفات المحرك مخدومةً من موقعنا نفسه.
 // الاستعمال: node tools/build.mjs [--models]
-//   --models : ينزّل نموذجَي المحرك من tilawa.dev ويتحقق من بصمتهما (يُستعمل في البناء الآلي).
+//   --models  : ينزّل نموذجَي المحرك من tilawa.dev ويتحقق من بصمتهما (يُستعمل في البناء الآلي).
+//   --timings : ينزّل توقيت كلمات القراء من مشروع quran-align ويحوّله.
 import { build } from "esbuild";
 import { createHash } from "node:crypto";
 import { cp, mkdir, readFile, readdir, rm, writeFile, stat } from "node:fs/promises";
@@ -11,6 +12,7 @@ import { fileURLToPath } from "node:url";
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const out = join(root, "dist");
 const withModels = process.argv.includes("--models");
+const withTimings = process.argv.includes("--timings");
 const readJson = async (p) => JSON.parse(await readFile(p, "utf8"));
 const ortVersion = (await readJson(join(root, "node_modules/onnxruntime-web/package.json"))).version;
 const sdkVersion = (await readJson(join(root, "node_modules/@tilawa/core/package.json"))).version;
@@ -59,12 +61,20 @@ for (const tier of registry.tiers) {
   models.push({ tier: tier.tier, id: tier.id, bytes: tier.bytes, present: existsSync(dest) });
 }
 
+// 3ب) توقيت كلمات القراء (في البناء الآلي فقط)
+let timings = [];
+if (withTimings) {
+  const { buildTimings } = await import("./build_timings.mjs");
+  try { timings = await buildTimings(root, join(out, "timings")); }
+  catch (e) { console.log("تنبيه: تعذر بناء ملفات التوقيت، وسيعمل التنبيه المسموع دون صوت القارئ للكلمات:", e.message); }
+}
+
 // 4) ختم الإصدار في الملفات التي تذكره
 for (const f of ["index.html", "app.js", "sw.js"]) {
   const p = join(out, f);
   await writeFile(p, (await readFile(p, "utf8")).replaceAll("__BUILD__", buildId));
 }
-await writeFile(join(out, "build.json"), JSON.stringify({ build: buildId, app: appVersion, sdk: sdkVersion, ort: ortVersion, models }, null, 1));
+await writeFile(join(out, "build.json"), JSON.stringify({ build: buildId, app: appVersion, sdk: sdkVersion, ort: ortVersion, models, timings }, null, 1));
 await writeFile(join(out, ".nojekyll"), "");
 
 let total = 0;

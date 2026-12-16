@@ -4,7 +4,7 @@
   "use strict";
   var M = window.Muhaffiz, SURAS = window.SURAS || [];
   var THR = { soft: 0.6, mid: 0.72, hard: 0.86 };
-  var settings = { strict: "mid", correct: "now", promptSec: 5, simSpeed: 650, master: 3, cue: "prev", tier: "auto", pron: false, upd: 0 };
+  var settings = { strict: "mid", correct: "now", promptSec: 5, simSpeed: 650, master: 3, cue: "prev", tier: "auto", pron: false, voice: true, reciter: "Husary_64kbps", upd: 0 };
   var Q = null, SSTART = [];
   var S = null;      // الجلسة الجارية
   var R = null;      // جولة مراجعة الأخطاء
@@ -190,7 +190,7 @@
     var mush = $("mushaf"); mush.textContent = ""; mush.className = "quran " + (o.hid ? "hid" : "vis");
     S = { title: o.title, input: o.input, hid: o.hid, words: [], K: [], ayat: [], mistakes: [], prompts: 0, repeats: 0, status: "running",
       lastAct: Date.now(), lastTok: Date.now(), review: o.review || null, skip: null, due: {}, cur: -1,
-      notes: [], aidx: {}, segs: [], seg: null, chk: {}, lastOb: -1, pass: 0, sheetInc: null, lastVoice: 0, quiet: false, finishing: false, endT: null };
+      notes: [], aidx: {}, segs: [], seg: null, chk: {}, lastOb: -1, pass: 0, sheetInc: null, lastVoice: 0, quiet: false, finishing: false, endT: null, speaking: false, fixing: false };
     o.idx.forEach(function (ri) {
       var r = Q[ri], disp = r[4].split(" "), keys = r[5].split(" ");
       if (r[1] === 1 && !o.review) {
@@ -331,12 +331,14 @@
     var ts = Date.now();
     if (!(S.review && S.review.ex)) addEvent(w.s, w.a, { w: w.w, t: "p", h: "", n: 1, ts: ts });
     setStatus("سكتَّ، ففتح عليك المحفّظ بالكلمة التالية."); hud();
+    if (settings.voice) voiceCorrect(i, i, false);
   }
   setInterval(function () {
     if (!S || S.status !== "running") return;
     var now = Date.now();
     if (S.matcher.pend && now - S.lastTok > 2000) { handle(S.matcher.flush(), false); if (!S || S.status !== "running") return; }
     var pos = S.matcher.pos;
+    if (S.speaking) return;
     if (S.input === "mic" && (!micAccept || S.sheetInc || S.quiet)) return;
     if (pos < S.K.length && !S.matcher.pend && now - Math.max(S.lastAct, S.lastVoice) > settings.promptSec * 1000 && !S.words[pos].pr) doPrompt(pos);
   }, 400);
@@ -370,14 +372,18 @@
     var head = el("div", "row"); var h = el("h2", null, incTitle(inc)); h.id = "sheetTitle"; head.appendChild(h);
     head.appendChild(el("span", "small muted", refText(w.s, w.a))); b.appendChild(head);
     var dl = el("dl"); incBody(inc, dl); b.appendChild(dl);
-    b.appendChild(el("p", "small muted", live ? "أعد من موضع الخطأ والمحفّظ يسمعك؛ وتُغلق هذه الورقة إذا أعدتها صحيحة." : "في التطبيق يُسمعك القارئ الصواب بصوته هنا، ثم ينتظر إعادتك."));
+    b.appendChild(el("p", "small muted", live ? "يُسمعك القارئ الصواب، ثم أعد من موضع الخطأ والمحفّظ يسمعك؛ وتُغلق هذه الورقة إذا أعدتها صحيحة." : "يُسمعك القارئ الصواب، ثم اضغط «أعد من هنا»."));
     var row = el("div", "row");
     var go = el("button", "btn primary", live ? "فهمت، أعيد" : "أعد من هنا"); go.style.flex = "1 1 160px";
     var no = el("button", "btn", "ليس خطأً");
     go.addEventListener("click", function () { if (live) { closeSheet(); setStatus("أستمع إليك. أعد من موضع الخطأ."); } else resume(); });
+    var hear = el("button", "btn", "أسمعني ثانية");
+    hear.addEventListener("click", function () { var x = correctionSpan(inc); stopVoice(); voiceCorrect(x[0], x[1], false); });
     no.addEventListener("click", function () { dismiss(inc); });
-    row.appendChild(go); row.appendChild(no); b.appendChild(row);
-    $("sheet").hidden = false; setStatus("أوقفك المحفّظ عند خطأ."); go.focus();
+    row.appendChild(go); if (settings.voice) row.appendChild(hear); row.appendChild(no); b.appendChild(row);
+    $("sheet").hidden = false; setStatus(live ? "أخطأت. استمع للصواب ثم أعد من موضع الخطأ." : "أوقفك المحفّظ عند خطأ."); go.focus();
+    var sp = correctionSpan(inc); S.fixing = true;
+    voiceCorrect(sp[0], sp[1], true);
   }
   function openAyah(ai) {
     var live = S.input === "mic";
@@ -392,7 +398,7 @@
     again.addEventListener("click", function () { S.due[ai] = []; if (live) { closeSheet(); setStatus("أستمع إليك. أعد الآية."); } else { S.matcher.seek(A.start); rewindFrom(A.start); resume(); } });
     cont.addEventListener("click", function () { S.due[ai] = []; if (live) closeSheet(); else resume(); });
     row.appendChild(again); row.appendChild(cont); b.appendChild(row);
-    $("sheet").hidden = false; setStatus("انتهت الآية وفيها ما يُصحَّح."); again.focus();
+    $("sheet").hidden = false; setStatus("انتهت الآية وفيها ما يُصحَّح."); again.focus(); beep();
   }
   function dismiss(inc) {
     var w = S.words[inc.i], k;
@@ -406,7 +412,7 @@
     if (live) { closeSheet(); hud(); } else resume();
   }
   function resume() {
-    closeSheet(); if (!S) return;
+    stopVoice(); closeSheet(); if (!S) return;
     S.status = "running"; S.lastAct = S.lastTok = Date.now(); S.skip = null;
     $("bPause").textContent = "إيقاف مؤقت";
     if (S.input === "sim") { sim.pos = S.matcher.pos; sim.wait = false; sim.queue = []; setStatus("المحاكاة تتلو…"); simSchedule(); }
@@ -437,6 +443,89 @@
     else if (act === "silence") { sim.wait = true; S.lastAct = Date.now(); setStatus("سكتت التلاوة المحاكاة…"); }
     else { sim.pos = i + 1; simSay(i); }
     if (S && S.status === "running") simSchedule();
+  }
+
+
+  /* ---------- صوت القارئ: التنبيه المسموع وإسماع الصواب ----------
+     التسجيلات لا تُضمَّن في التطبيق؛ تُشغَّل آيةً آيةً من everyayah.com. وتوقيت الكلمات من مشروع quran-align (CC BY 4.0). */
+  var RECITERS = { "Husary_64kbps": "الحصري (مرتل)", "Husary_Muallim_128kbps": "الحصري (المصحف المعلّم)", "Minshawy_Murattal_128kbps": "المنشاوي (مرتل)", "Alafasy_128kbps": "العفاسي" };
+  var TIM = {}, player = null, playTok = 0, curFin = null, actx = null;
+  function timings(folder) {
+    if (!(folder in TIM)) TIM[folder] = fetch("timings/" + folder + ".json").then(function (r) { if (!r.ok) throw new Error("http"); return r.json(); }).catch(function () { delete TIM[folder]; return null; });
+    return Promise.resolve(TIM[folder]);
+  }
+  function pad3(n) { return ("00" + n).slice(-3); }
+  function ayahUrl(folder, s, a) { return "https://everyayah.com/data/" + folder + "/" + pad3(s) + pad3(a) + ".mp3"; }
+  function beep() {
+    try {
+      actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+      if (actx.state === "suspended") actx.resume();
+      [0, 0.2].forEach(function (at) {
+        var o = actx.createOscillator(), g = actx.createGain(), t = actx.currentTime + at;
+        o.type = "sine"; o.frequency.value = 660; g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.35, t + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.16);
+        o.connect(g); g.connect(actx.destination); o.start(t); o.stop(t + 0.18);
+      });
+    } catch (e) {}
+    try { if (navigator.vibrate) navigator.vibrate([180, 80, 180]); } catch (e) {}
+  }
+  function stopVoice() { playTok++; if (curFin) curFin(false); }
+  /** كلماتي من k0 إلى k1 في الآية → [بداية، نهاية] بالميلي ثانية في تسجيل الآية، أو null إن لم يُعرف التوقيت. */
+  function segRange(seg, key, k0, k1) {
+    var m = (window.WORDMAP || {})[key], r0 = k0, r1 = k1, i, st = null, en = null;
+    if (m) { r0 = m.indexOf(k0); r1 = m.lastIndexOf(k1); if (r0 < 0 || r1 < 0) return null; }
+    for (i = 0; i + 3 < seg.length; i += 4) if (seg[i + 1] > r0 && seg[i] <= r1) { if (st === null) st = seg[i + 2]; en = seg[i + 3]; }
+    return st === null ? null : [Math.max(0, st - 60), en + 140];
+  }
+  function playSeg(url, st, en, tok) {
+    return new Promise(function (res) {
+      player = player || new Audio(); player.preload = "auto";
+      var done = false, timer = null, guard = setTimeout(function () { fin(false); }, 9000 + (en != null ? en - st : 25000));
+      function fin(ok) {
+        if (done) return; done = true; clearTimeout(timer); clearTimeout(guard); if (curFin === fin) curFin = null;
+        player.onplaying = player.onerror = player.onended = player.onloadedmetadata = null;
+        try { player.pause(); } catch (e) {}
+        res(ok);
+      }
+      curFin = fin;
+      player.onerror = function () { fin(false); }; player.onended = function () { fin(true); };
+      player.onloadedmetadata = function () {
+        if (tok !== playTok) return fin(false);
+        try { player.currentTime = st / 1000; } catch (e) {}
+        var p = player.play(); if (p && p.catch) p.catch(function () { fin(false); });
+      };
+      player.onplaying = function () { if (en != null && !timer) timer = setTimeout(function () { fin(true); }, Math.max(250, en - Math.round(player.currentTime * 1000))); };
+      player.src = url; player.load();
+    });
+  }
+  /** يُسمع بصوت القارئ كلمات المقدار من from إلى to (تُقصر على آية الكلمة الأولى). الوعد: true إن أُسمع. */
+  function speak(from, to) {
+    var tok = ++playTok, w = S.words[from], A = S.ayat[w.ai], folder = RECITERS[settings.reciter] ? settings.reciter : "Husary_64kbps", sess = S;
+    to = Math.min(to, A.end);
+    return timings(folder).then(function (T) {
+      if (tok !== playTok || S !== sess) return false;
+      var seg = T && T.ayat && T.ayat[A.ri], r = seg && seg.length ? segRange(seg, w.s + ":" + w.a, w.w, S.words[to].w) : null;
+      if (!r && A.end - A.start > 11) return false;          // لا توقيت للكلمات والآية طويلة: لا تُشغَّل كلها
+      return playSeg(ayahUrl(folder, w.s, w.a), r ? r[0] : 0, r ? r[1] : null, tok);
+    });
+  }
+  /** عند الخطأ أو الفتح: يكتم الميكروفون، ينبّه، يُسمع الصواب، ثم يعيد الاستماع. */
+  function voiceCorrect(from, to, withBeep) {
+    var sess = S, h = micH;
+    S.speaking = true;
+    if (h) h.mute(true);
+    if (withBeep) beep();
+    return new Promise(function (r) { setTimeout(r, withBeep ? 480 : 60); })
+      .then(function () { return S === sess && settings.voice ? speak(from, to) : null; })
+      .then(function (ok) {
+        if (h) h.mute(false);
+        if (S !== sess) return;
+        S.speaking = false; S.lastAct = S.lastVoice = Date.now();
+        if (ok === false && S.status !== "done") toast(navigator.onLine === false ? "صوت القارئ يحتاج اتصالًا بالإنترنت في هذه النسخة." : "تعذر تشغيل صوت القارئ لهذا الموضع.");
+      });
+  }
+  function correctionSpan(inc) {     // من كلمتين قبل الخطأ (في الآية نفسها) إلى كلمة الصواب
+    var A = S.ayat[S.words[inc.i].ai];
+    return [Math.max(A.start, inc.i - 2), inc.t === "a" ? inc.i : Math.min(inc.i + inc.n - 1, inc.i + 3)];
   }
 
   /* ---------- الميكروفون والمحرك القرآني (يعمل على الجهاز) ---------- */
@@ -534,6 +623,7 @@
   }
   function onEngine(e) {
     if (!S || (!micAccept && !S.quiet)) return;
+    if (S.speaking && e.type === "position") return;        // الميكروفون مكتوم أثناء صوت القارئ
     if (e.type === "position") onPosition(e);
     else if (e.type === "checker") onChecker(e);
   }
@@ -544,7 +634,7 @@
     if (ob < 0 && ex < 0) return;
     S.lastAct = Date.now();
     if (ob >= 0) {
-      if (ob < S.lastOb) { S.pass++; S.repeats++; S.lastOb = ob - 1; }     // رجع: تكرار أو تصحيح لنفسه
+      if (ob < S.lastOb) { S.pass++; if (S.fixing) S.fixing = false; else S.repeats++; S.lastOb = ob - 1; }   // رجع: تكرار، أو إعادة بعد تصحيح
       for (k = Math.max(S.lastOb + 1, S.seg.start); k <= ob; k++) {
         w = S.words[k];
         if (!w.ok && (!w.err || w.errPass < S.pass)) markOk(k);            // كلمة خطأ لا تُعد صحيحة إلا إذا أُعيدت
@@ -572,7 +662,7 @@
     var inc = { t: t, i: i, n: 1, heard: phon(e.observed), cls: e.errorClass };
     if (e.errorClass === "skipped_passage") inc.n = Math.max(1, Math.min(S.words.length, S.matcher.pos) - i);
     register(inc); hud();
-    if (t !== "h" && settings.correct === "now" && !S.quiet && !S.sheetInc) openMistake(inc);
+    if (t !== "h" && settings.correct === "now" && !S.quiet && !S.sheetInc && !S.speaking) openMistake(inc);
     else if (!S.quiet) checkDue();
   }
   /** تمّ مقطع (سورة) من المقدار: ينتقل إلى التالي أو يُنهي الجلسة. */
@@ -582,7 +672,7 @@
     var sess = S;
     micStop().then(function () { if (S !== sess || S.status !== "running") return; S.matcher.pos = S.segs[n].start; cursor(); micStart(); });
   }
-  function pauseInputs() { clearTimeout(sim.timer); micStop(); }
+  function pauseInputs() { clearTimeout(sim.timer); stopVoice(); micStop(); }
   function stopInputs() { pauseInputs(); }
 
   /* ---------- نهاية الجلسة ---------- */
@@ -751,14 +841,14 @@
   /* ---------- الإعدادات ---------- */
   function bindSettings() {
     setRadio("strict", settings.strict); setRadio("correct", settings.correct); setRadio("cue", settings.cue); setRadio("tier", settings.tier);
-    $("pron").checked = !!settings.pron;
+    $("pron").checked = !!settings.pron; $("voice").checked = settings.voice !== false; $("reciter").value = RECITERS[settings.reciter] ? settings.reciter : "Husary_64kbps";
     $("promptSec").value = settings.promptSec; $("promptSecV").textContent = count(settings.promptSec, "ثانية", "ثانيتان", "ثوانٍ", "ثانية");
     $("master").value = settings.master; $("masterV").textContent = cTime(settings.master);
     var wpm = Math.round(60000 / settings.simSpeed / 10) * 10; $("simSpeed").value = wpm; $("simSpeedV").textContent = ar(wpm) + " كلمة في الدقيقة";
   }
   function readSettings() {
     settings.strict = radio("strict") || "mid"; settings.correct = radio("correct") || "now"; settings.cue = radio("cue") || "prev";
-    settings.tier = radio("tier") || "auto"; settings.pron = $("pron").checked;
+    settings.tier = radio("tier") || "auto"; settings.pron = $("pron").checked; settings.voice = $("voice").checked; settings.reciter = $("reciter").value;
     settings.promptSec = clamp($("promptSec").value, 2, 12); settings.master = clamp($("master").value, 1, 5); settings.simSpeed = Math.round(60000 / clamp($("simSpeed").value, 50, 240));
     bindSettings(); saveSettings(); updateNav();
   }
@@ -777,6 +867,7 @@
 
   /* ---------- الربط ---------- */
   function init() {
+    Object.keys(RECITERS).forEach(function (k) { var o = el("option", null, RECITERS[k]); o.value = k; $("reciter").appendChild(o); });
     lsLoad(); bindSettings(); storeNote();
     document.querySelectorAll('input[name="scope"]').forEach(function (r) { r.addEventListener("change", onScope); });
     $("sura").addEventListener("change", onSura);
@@ -799,6 +890,7 @@
     });
     $("msort").addEventListener("change", renderMistakes);
     $("bReview").addEventListener("click", function () { startReview(activeIds().slice(0, 20)); });
+    $("reciter").addEventListener("change", readSettings);
     document.querySelectorAll("#v-options input").forEach(function (i) { i.addEventListener("change", readSettings); if (i.type === "range") i.addEventListener("input", function () { readSettings(); }); });
     $("bClear").addEventListener("click", function () { $("clearAsk").hidden = false; });
     $("bClearNo").addEventListener("click", function () { $("clearAsk").hidden = true; });

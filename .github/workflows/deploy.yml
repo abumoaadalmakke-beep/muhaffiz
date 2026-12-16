@@ -29,8 +29,10 @@ jobs:
         run: python3 tools/build_data.py
       - name: اختبار خوارزمية المطابقة بأخطاء مصطنعة
         run: node tests/test_matcher.cjs
-      - name: البناء، مع تنزيل نموذجَي المحرك والتحقق من بصمتهما
-        run: node tools/build.mjs --models
+      - name: البناء، مع تنزيل نموذجَي المحرك والتحقق من بصمتهما، وتوقيت كلمات القراء
+        run: node tools/build.mjs --models --timings
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
       - uses: actions/configure-pages@v6
         with:
           enablement: true
